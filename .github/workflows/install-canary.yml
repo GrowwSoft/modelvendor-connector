@@ -1,0 +1,59 @@
+name: Install canary
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Connector version to verify
+        required: true
+        default: "0.1.0"
+  schedule:
+    - cron: "17 14 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  anonymous-assets:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download every public archive and verify checksums
+        env:
+          VERSION: ${{ inputs.version || '0.1.0' }}
+        run: |
+          set -euo pipefail
+          base="https://github.com/GrowwSoft/modelvendor-connector/releases/download/connector-v${VERSION}"
+          curl -fsSLO "$base/checksums.txt"
+          for asset in modelvendor_darwin_amd64.tar.gz modelvendor_darwin_arm64.tar.gz modelvendor_linux_amd64.tar.gz modelvendor_linux_arm64.tar.gz modelvendor_windows_amd64.zip; do
+            curl -fsSLO "$base/$asset"
+          done
+          sha256sum -c checksums.txt
+
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Install with Homebrew and execute
+        if: runner.os == 'macOS'
+        run: |
+          brew install GrowwSoft/tap/modelvendor
+          modelvendor version
+      - name: Install from modelvendor.com and execute
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL https://modelvendor.com/install.sh -o "$RUNNER_TEMP/install.sh"
+          MODELVENDOR_INSTALL_DIR="$RUNNER_TEMP/bin" sh "$RUNNER_TEMP/install.sh"
+          "$RUNNER_TEMP/bin/modelvendor" version
+          "$RUNNER_TEMP/bin/cloudflared" --version
+      - name: Install the Windows archive and execute
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = "${{ inputs.version || '0.1.0' }}"
+          $archive = "$env:RUNNER_TEMP\modelvendor.zip"
+          Invoke-WebRequest "https://github.com/GrowwSoft/modelvendor-connector/releases/download/connector-v$version/modelvendor_windows_amd64.zip" -OutFile $archive
+          Expand-Archive $archive -DestinationPath "$env:RUNNER_TEMP\modelvendor"
+          & "$env:RUNNER_TEMP\modelvendor\modelvendor.exe" version
